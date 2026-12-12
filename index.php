@@ -1,19 +1,21 @@
 <?php
-require '../config/db.php';require '../includes/auth.php';requireAdmin();
-$users=(int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
-$products=(int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
-$orders=(int)$pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn();
-$active=(int)$pdo->query('SELECT COUNT(*) FROM users WHERE last_login >= DATE_SUB(NOW(), INTERVAL 30 DAY)')->fetchColumn();
-$revenue=(float)$pdo->query("SELECT COALESCE(SUM(total),0) FROM orders WHERE status <> 'Cancelled'")->fetchColumn();
-$daily=$pdo->query("SELECT DATE(created_at) day, COUNT(*) total FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY) GROUP BY DATE(created_at) ORDER BY day")->fetchAll();
-$labels=array_column($daily,'day');$values=array_map('intval',array_column($daily,'total'));
-$pageTitle='Admin Dashboard';include '../includes/header.php';?>
-<h2>Admin Dashboard</h2><div class="row g-3 my-3">
-<?php foreach(['Users'=>$users,'Products'=>$products,'Orders'=>$orders,'Active Users (30d)'=>$active,'Revenue'=>'₹'.number_format($revenue,2)] as $label=>$value): ?>
-<div class="col-md-4 col-lg"><div class="card p-3 h-100"><div class="text-muted"><?= e($label) ?></div><div class="stat"><?= e($value) ?></div></div></div><?php endforeach; ?></div>
-<div class="card p-3 mb-4"><h5>Orders per day (last 7 days)</h5><canvas id="ordersChart" height="100"></canvas></div>
-<div class="d-flex gap-2 flex-wrap"><a class="btn btn-primary" href="products.php">Manage Products</a><a class="btn btn-outline-primary" href="orders.php">Manage Orders</a><a class="btn btn-outline-primary" href="tasks.php">Manage Tasks</a><a class="btn btn-outline-secondary" href="users.php">View Users</a></div>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script>
-new Chart(document.getElementById('ordersChart'),{type:'bar',data:{labels:<?= json_encode($labels) ?>,datasets:[{label:'Orders',data:<?= json_encode($values) ?>}]},options:{responsive:true,scales:{y:{beginAtZero:true,ticks:{precision:0}}}}});
-</script>
-<?php include '../includes/footer.php'; ?>
+require 'config/db.php'; require 'includes/auth.php';
+$pageTitle='Online Bookstore';
+$q=trim($_GET['q'] ?? ''); $page=max(1,(int)($_GET['page']??1)); $perPage=6; $offset=($page-1)*$perPage;
+$where=' WHERE stock > 0'; $params=[];
+if($q!==''){$where.=' AND (name LIKE ? OR description LIKE ?)';$params=["%$q%","%$q%"];}
+$count=$pdo->prepare('SELECT COUNT(*) FROM products'.$where);$count->execute($params);$total=(int)$count->fetchColumn();$pages=max(1,(int)ceil($total/$perPage));
+$sql='SELECT * FROM products'.$where.' ORDER BY created_at DESC LIMIT '.$perPage.' OFFSET '.$offset;
+$stmt=$pdo->prepare($sql);$stmt->execute($params);$products=$stmt->fetchAll();
+include 'includes/header.php';
+?>
+<section class="hero mb-4"><h1>Online Bookstore</h1><p class="mb-0">Discover your next favourite book and order online.</p></section>
+<form class="row g-2 mb-4"><div class="col-md-10"><input class="form-control" name="q" value="<?= e($q) ?>" placeholder="Search books by title or description"></div><div class="col-md-2 d-grid"><button class="btn btn-primary">Search</button></div></form>
+<div class="row g-4">
+<?php foreach($products as $p): ?><div class="col-md-4"><div class="card h-100"><div class="card-body">
+<h5><?= e($p['name']) ?></h5><p class="text-muted"><?= e($p['description']) ?></p><div class="price mb-2">₹<?= number_format((float)$p['price'],2) ?></div><small class="text-muted">Available: <?= (int)$p['stock'] ?></small>
+<form method="post" action="place_order.php" class="mt-3"><input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>"><div class="input-group"><input class="form-control" type="number" name="quantity" min="1" max="<?= (int)$p['stock'] ?>" value="1" required><button class="btn btn-success">Order</button></div></form>
+</div></div></div><?php endforeach; ?>
+<?php if(!$products): ?><p>No books found.</p><?php endif; ?></div>
+<?php if($pages>1): ?><nav class="mt-4"><ul class="pagination"><?php for($i=1;$i<=$pages;$i++): ?><li class="page-item <?= $i===$page?'active':'' ?>"><a class="page-link" href="?q=<?= urlencode($q) ?>&page=<?= $i ?>"><?= $i ?></a></li><?php endfor; ?></ul></nav><?php endif; ?>
+<?php include 'includes/footer.php'; ?>
